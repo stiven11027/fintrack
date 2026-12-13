@@ -1,0 +1,83 @@
+name: FinTrack CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install -r requirements.txt
+      - run: PYTHONPATH=. pytest -q ../tests
+      - run: DATABASE_URL=sqlite:///./ci.db PYTHONPATH=. python -m alembic upgrade head
+      - name: Start API for smoke checks
+        run: |
+          python ../scripts/seed_demo.py
+          nohup uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/fintrack-api.log 2>&1 &
+          sleep 5
+      - name: Run E2E smoke
+        run: python ../scripts/e2e_smoke.py
+      - name: Upload API evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-evidence
+          path: /tmp/fintrack-api.log
+
+  k6:
+    runs-on: ubuntu-latest
+    needs: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: grafana/setup-k6-action@v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install -r backend/requirements.txt
+      - name: Start API
+        run: |
+          DATABASE_URL=sqlite:///./backend/ci-k6.db PYTHONPATH=backend python scripts/seed_demo.py
+          DATABASE_URL=sqlite:///./backend/ci-k6.db PYTHONPATH=backend nohup uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/fintrack-k6-api.log 2>&1 &
+          sleep 5
+      - name: Run k6 API smoke
+        run: k6 run k6/api-smoke.js
+        env:
+          BASE_URL: http://127.0.0.1:8000
+          VUS: 1
+          DURATION: 10s
+      - name: Upload k6 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-evidence
+          path: /tmp/fintrack-k6-api.log
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - run: flutter build web
+      - run: flutter build apk --debug
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t fintrack-api:ci ./backend
