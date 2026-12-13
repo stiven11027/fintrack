@@ -1,4 +1,7 @@
 import 'dart:convert';
+// Flutter 3.47+ may report this SDK import as deprecated while material_ui
+// is not available in the stable SDK used by this project.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
